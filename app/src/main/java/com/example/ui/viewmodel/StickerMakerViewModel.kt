@@ -10,6 +10,8 @@ import com.example.R
 import com.example.data.local.StickerDatabase
 import com.example.data.local.StickerItemEntity
 import com.example.data.local.StickerPackWithStickers
+import com.example.data.processor.AnimatedStickerFrame
+import com.example.data.processor.AnimatedWebpProcessor
 import com.example.data.processor.BackgroundSegmentationEngine
 import com.example.data.processor.SegmentationOutcome
 import com.example.data.processor.StickerEditSpec
@@ -36,6 +38,11 @@ data class CropSessionState(
 data class StudioEditorSessionState(
     val packIdentifier: String,
     val croppedBitmap512: Bitmap,
+)
+
+data class AnimatedEditorSessionState(
+    val packIdentifier: String,
+    val frames: List<AnimatedStickerFrame>,
 )
 
 sealed interface UiToastEvent {
@@ -66,6 +73,12 @@ class StickerMakerViewModel(
     private val _studioEditorSession = MutableStateFlow<StudioEditorSessionState?>(null)
     val studioEditorSession: StateFlow<StudioEditorSessionState?> = _studioEditorSession.asStateFlow()
 
+    private val _animatedEditorSession = MutableStateFlow<AnimatedEditorSessionState?>(null)
+    val animatedEditorSession: StateFlow<AnimatedEditorSessionState?> = _animatedEditorSession.asStateFlow()
+
+    private val _isDecodingAnimatedMedia = MutableStateFlow(false)
+    val isDecodingAnimatedMedia: StateFlow<Boolean> = _isDecodingAnimatedMedia.asStateFlow()
+
     private val _isRemovingBackground = MutableStateFlow(false)
     val isRemovingBackground: StateFlow<Boolean> = _isRemovingBackground.asStateFlow()
 
@@ -92,6 +105,7 @@ class StickerMakerViewModel(
     fun createNewPack(
         name: String,
         publisher: String,
+        isAnimatedPack: Boolean = false,
     ) {
         val cleanName = name.trim()
         val cleanPublisher = publisher.trim()
@@ -99,7 +113,11 @@ class StickerMakerViewModel(
 
         viewModelScope.launch {
             runCatching {
-                repository.createPack(cleanName, cleanPublisher)
+                repository.createPack(
+                    name = cleanName,
+                    publisher = cleanPublisher,
+                    isAnimatedPack = isAnimatedPack,
+                )
             }.onSuccess { created ->
                 _selectedPackId.value = created.identifier
                 _events.emit(
@@ -151,6 +169,10 @@ class StickerMakerViewModel(
                 _events.emit(UiToastEvent.ResourceMessage(R.string.msg_max_stickers_reached))
                 return@launch
             }
+            if (currentPack?.pack?.isAnimatedPack == true) {
+                startAnimatedEditorFromUri(packIdentifier, uri)
+                return@launch
+            }
 
             val decoded = runCatching {
                 StickerImageProcessor.decodeSampledBitmapFromUri(appContext, uri)
@@ -159,6 +181,7 @@ class StickerMakerViewModel(
             if (decoded == null) {
                 _events.emit(UiToastEvent.ResourceMessage(R.string.msg_image_load_error))
             } else {
+                _animatedEditorSession.value = null
                 _studioEditorSession.value = null
                 _cropSession.value = CropSessionState(
                     packIdentifier = packIdentifier,
@@ -168,7 +191,41 @@ class StickerMakerViewModel(
         }
     }
 
-    fun startCropFromStudioPreset(
+    fun startAnimatedEditorFromUri(
+        packIdentifier: String,
+        uri: Uri,
+    ) {
+        if (_isDecodingAnimatedMedia.value) return
+        viewModelScope.launch {
+            val currentPack = packs.value.firstOrNull { it.pack.identifier == packIdentifier }
+            if (currentPack != null && currentPack.stickers.size >= StickerRepository.MAX_STICKERS_PER_PACK) {
+                _events.emit(UiToastEvent.ResourceMessage(R.string.msg_max_stickers_reached))
+                return@launch
+            }
+
+            _isDecodingAnimatedMedia.value = true
+            try {
+                val extractedFrames = runCatching {
+                    AnimatedWebpProcessor.extractFramesFromUri(appContext, uri)
+                }.getOrNull()
+
+                if (extractedFrames.isNullOrEmpty()) {
+                    _events.emit(UiToastEvent.ResourceMessage(R.string.msg_anim_media_load_error))
+                } else {
+                    _cropSession.value = null
+                    _studioEditorSession.value = null
+                    _animatedEditorSession.value = AnimatedEditorSessionState(
+                        packIdentifier = packIdentifier,
+                        frames = extractedFrames,
+                    )
+                }
+            } finally {
+                _isDecodingAnimatedMedia.value = false
+            }
+        }
+    }
+
+    fun startStudioPresetForPack(
         packIdentifier: String,
         emoji: String,
         paletteIndex: Int,
@@ -180,20 +237,43 @@ class StickerMakerViewModel(
             }
             return
         }
-        runCatching {
-            StickerImageProcessor.createStudioPresetBitmap(emoji, paletteIndex)
-        }.onSuccess { presetBitmap ->
-            _studioEditorSession.value = null
-            _cropSession.value = CropSessionState(
-                packIdentifier = packIdentifier,
-                bitmap = presetBitmap,
-            )
+
+        if (currentPack?.pack?.isAnimatedPack == true) {
+            viewModelScope.launch {
+                val frames = withContext(Dispatchers.Default) {
+                    AnimatedWebpProcessor.createAnimatedStudioPresetFrames(
+                        emojiCenter = emoji,
+                        paletteIndex = paletteIndex,
+                    )
+                }
+                _cropSession.value = null
+                _studioEditorSession.value = null
+                _animatedEditorSession.value = AnimatedEditorSessionState(
+                    packIdentifier = packIdentifier,
+                    frames = frames,
+                )
+            }
+        } else {
+            runCatching {
+                StickerImageProcessor.createStudioPresetBitmap(emoji, paletteIndex)
+            }.onSuccess { presetBitmap ->
+                _animatedEditorSession.value = null
+                _studioEditorSession.value = null
+                _cropSession.value = CropSessionState(
+                    packIdentifier = packIdentifier,
+                    bitmap = presetBitmap,
+                )
+            }
         }
     }
 
     fun cancelCropSession() {
         _studioEditorSession.value = null
         _cropSession.value = null
+    }
+
+    fun cancelAnimatedSession() {
+        _animatedEditorSession.value = null
     }
 
     fun proceedFromCropToStudioEditor(cropSpec: StickerEditSpec) {
@@ -273,6 +353,57 @@ class StickerMakerViewModel(
                         UiToastEvent.ResourceMessage(
                             resId = R.string.msg_sticker_saved,
                             formatArgs = listOf(StickerImageProcessor.formatFileSize(processed.sizeBytes)),
+                        ),
+                    )
+                }.onFailure { error ->
+                    val errRes = if (error is IllegalStateException) {
+                        R.string.msg_max_stickers_reached
+                    } else {
+                        R.string.msg_sticker_save_error
+                    }
+                    _events.emit(UiToastEvent.ResourceMessage(errRes))
+                }
+            } finally {
+                _isSavingSticker.value = false
+            }
+        }
+    }
+
+    fun saveAnimatedSticker(
+        rotationDegrees: Int,
+        zoomScale: Float,
+        offsetXFraction: Float,
+        offsetYFraction: Float,
+        textLayers: List<StickerTextLayer>,
+        emojis: List<String>,
+    ) {
+        val animSession = _animatedEditorSession.value ?: return
+        if (_isSavingSticker.value) return
+
+        viewModelScope.launch {
+            _isSavingSticker.value = true
+            try {
+                val result = runCatching {
+                    repository.saveAnimatedStickerToPack(
+                        packIdentifier = animSession.packIdentifier,
+                        rawFrames = animSession.frames,
+                        rotationDegrees = rotationDegrees,
+                        zoomScale = zoomScale,
+                        offsetXFraction = offsetXFraction,
+                        offsetYFraction = offsetYFraction,
+                        textLayers = textLayers,
+                        emojis = emojis,
+                    ).getOrThrow()
+                }
+                result.onSuccess { stats ->
+                    _animatedEditorSession.value = null
+                    _events.emit(
+                        UiToastEvent.ResourceMessage(
+                            resId = R.string.msg_anim_sticker_saved,
+                            formatArgs = listOf(
+                                StickerImageProcessor.formatFileSize(stats.sizeBytes),
+                                stats.frameCount,
+                            ),
                         ),
                     )
                 }.onFailure { error ->

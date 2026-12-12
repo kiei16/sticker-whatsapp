@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,12 +36,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,21 +105,24 @@ private val QUICK_STUDIO_PRESETS = listOf(
 @Composable
 fun PackDetailScreen(
     packWithStickers: StickerPackWithStickers,
+    isDecodingMedia: Boolean = false,
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
     onUpdatePackInfo: (name: String, publisher: String) -> Unit,
     onDeletePack: () -> Unit,
     onPickGalleryUri: (android.net.Uri) -> Unit,
+    onPickAnimatedMediaUri: (android.net.Uri) -> Unit,
     onOpenQuickPreset: (emoji: String, paletteIndex: Int) -> Unit,
     onDeleteSticker: (StickerItemEntity) -> Unit,
 ) {
-    BackHandler {
+    BackHandler(enabled = !isDecodingMedia) {
         onNavigateBack()
     }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val pack = packWithStickers.pack
+    val isAnimatedPack = pack.isAnimatedPack
     val sortedStickers = packWithStickers.sortedStickers
     val count = sortedStickers.size
     val canAddMore = count < StickerRepository.MAX_STICKERS_PER_PACK
@@ -130,7 +134,7 @@ fun PackDetailScreen(
     var showWhatsAppChooser by remember { mutableStateOf(false) }
     var dispatchedFallbackPayload by remember { mutableStateOf<WhatsAppIntentPayload?>(null) }
 
-    val fallbackGetContentLauncher = rememberLauncherForActivityResult(
+    val fallbackStaticGetContentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
@@ -146,13 +150,39 @@ fun PackDetailScreen(
         }
     }
 
-    val launchGalleryPicker: () -> Unit = {
-        try {
-            photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
-        } catch (_: ActivityNotFoundException) {
-            runCatching { fallbackGetContentLauncher.launch("image/*") }
+    val animatedOpenDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onPickAnimatedMediaUri(uri)
+        }
+    }
+
+    val fallbackAnimatedGetContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            onPickAnimatedMediaUri(uri)
+        }
+    }
+
+    val launchMediaPickerForPack: () -> Unit = {
+        if (isAnimatedPack) {
+            try {
+                animatedOpenDocumentLauncher.launch(
+                    arrayOf("image/gif", "video/mp4", "video/*"),
+                )
+            } catch (_: ActivityNotFoundException) {
+                runCatching { fallbackAnimatedGetContentLauncher.launch("*/*") }
+            }
+        } else {
+            try {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            } catch (_: ActivityNotFoundException) {
+                runCatching { fallbackStaticGetContentLauncher.launch("image/*") }
+            }
         }
     }
 
@@ -208,9 +238,10 @@ fun PackDetailScreen(
         CreateOrEditPackDialog(
             initialName = pack.name,
             initialPublisher = pack.publisher,
+            initialIsAnimatedPack = pack.isAnimatedPack,
             isEditMode = true,
             onDismiss = { showEditDialog = false },
-            onConfirm = { newName, newPublisher ->
+            onConfirm = { newName, newPublisher, _ ->
                 showEditDialog = false
                 onUpdatePackInfo(newName, newPublisher)
             },
@@ -246,12 +277,43 @@ fun PackDetailScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            text = pack.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = pack.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isAnimatedPack) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (isAnimatedPack) {
+                                            R.string.pack_type_animated_badge
+                                        } else {
+                                            R.string.pack_type_static_badge
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isAnimatedPack) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                         Text(
                             text = stringResource(R.string.by_author, pack.publisher),
                             style = MaterialTheme.typography.bodySmall,
@@ -263,7 +325,7 @@ fun PackDetailScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onNavigateBack,
+                        onClick = { if (!isDecodingMedia) onNavigateBack() },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("back_from_pack_button"),
@@ -333,8 +395,8 @@ fun PackDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     OutlinedButton(
-                        onClick = launchGalleryPicker,
-                        enabled = canAddMore,
+                        onClick = launchMediaPickerForPack,
+                        enabled = canAddMore && !isDecodingMedia,
                         shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
                         modifier = Modifier
@@ -343,20 +405,36 @@ fun PackDetailScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("pick_gallery_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AddPhotoAlternate,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (canAddMore) {
-                                stringResource(R.string.add_sticker_btn)
-                            } else {
-                                stringResource(R.string.pack_full_btn)
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        if (isDecodingMedia) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.anim_decoding_media),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isAnimatedPack) {
+                                    Icons.Filled.GifBox
+                                } else {
+                                    Icons.Filled.AddPhotoAlternate
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    !canAddMore -> stringResource(R.string.pack_full_btn)
+                                    isAnimatedPack -> stringResource(R.string.add_animated_sticker_btn)
+                                    else -> stringResource(R.string.add_sticker_btn)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
 
                     Button(
@@ -375,7 +453,7 @@ fun PackDetailScreen(
                                 launchWhatsAppWithTarget(installedApps.firstOrNull())
                             }
                         },
-                        enabled = canExportToWhatsApp,
+                        enabled = canExportToWhatsApp && !isDecodingMedia,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = WhatsAppBrandGreen,
                             contentColor = Color.White,
@@ -434,7 +512,7 @@ fun PackDetailScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     PackStatusAndTrayCard(
                         packWithStickers = packWithStickers,
-                        canAddMore = canAddMore,
+                        canAddMore = canAddMore && !isDecodingMedia,
                         onOpenQuickPreset = onOpenQuickPreset,
                     )
                 }
@@ -442,7 +520,9 @@ fun PackDetailScreen(
                 if (sortedStickers.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         EmptyStickersStateCard(
-                            onPickFromGallery = launchGalleryPicker,
+                            isAnimatedPack = isAnimatedPack,
+                            isDecodingMedia = isDecodingMedia,
+                            onPickMedia = launchMediaPickerForPack,
                         )
                     }
                 } else {
@@ -452,6 +532,7 @@ fun PackDetailScreen(
                     ) { index, sticker ->
                         StickerGridTile(
                             packIdentifier = pack.identifier,
+                            isAnimatedPack = isAnimatedPack,
                             sticker = sticker,
                             index = index,
                             isFirstTraySource = index == 0,
@@ -583,7 +664,13 @@ private fun PackStatusAndTrayCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Kanvas Emoji Cepat:",
+                        text = stringResource(
+                            if (pack.isAnimatedPack) {
+                                R.string.quick_preset_anim_label
+                            } else {
+                                R.string.quick_preset_static_label
+                            },
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -615,7 +702,9 @@ private fun PackStatusAndTrayCard(
 
 @Composable
 private fun EmptyStickersStateCard(
-    onPickFromGallery: () -> Unit,
+    isAnimatedPack: Boolean,
+    isDecodingMedia: Boolean,
+    onPickMedia: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -636,22 +725,44 @@ private fun EmptyStickersStateCard(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = stringResource(R.string.pack_empty_stickers_body),
+                text = stringResource(
+                    if (isAnimatedPack) {
+                        R.string.pack_empty_animated_body
+                    } else {
+                        R.string.pack_empty_stickers_body
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Button(
-                onClick = onPickFromGallery,
+                onClick = onPickMedia,
+                enabled = !isDecodingMedia,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("empty_pick_gallery_button"),
             ) {
-                Icon(imageVector = Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                Icon(
+                    imageVector = if (isAnimatedPack) {
+                        Icons.Filled.GifBox
+                    } else {
+                        Icons.Filled.AddPhotoAlternate
+                    },
+                    contentDescription = null,
+                )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.add_sticker_btn))
+                Text(
+                    stringResource(
+                        if (isAnimatedPack) {
+                            R.string.add_animated_sticker_btn
+                        } else {
+                            R.string.add_sticker_btn
+                        },
+                    ),
+                )
             }
         }
     }
@@ -660,6 +771,7 @@ private fun EmptyStickersStateCard(
 @Composable
 private fun StickerGridTile(
     packIdentifier: String,
+    isAnimatedPack: Boolean,
     sticker: StickerItemEntity,
     index: Int,
     isFirstTraySource: Boolean,
@@ -693,10 +805,10 @@ private fun StickerGridTile(
             )
 
             if (stickerFile != null) {
-                AsyncImage(
-                    model = stickerFile,
+                StickerThumbnailImage(
+                    stickerFile = stickerFile,
+                    isAnimatedPack = isAnimatedPack,
                     contentDescription = stringResource(R.string.cd_sticker_item, index + 1),
-                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(10.dp),
@@ -715,6 +827,21 @@ private fun StickerGridTile(
                         text = "#1 TRAY",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            } else if (isAnimatedPack) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                ) {
+                    Text(
+                        text = "LOOP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }

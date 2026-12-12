@@ -40,28 +40,32 @@ object StickerStorageManager {
 
     fun getStickersRootDir(context: Context): File {
         return File(context.filesDir, ROOT_FOLDER).apply {
-            if (!exists()) mkdirs()
+            runCatching { if (!exists()) mkdirs() }
         }
     }
 
     fun getPackDir(context: Context, packIdentifier: String): File {
         val safeId = sanitizeSegment(packIdentifier)
         return File(getStickersRootDir(context), safeId).apply {
-            if (!exists()) mkdirs()
+            runCatching { if (!exists()) mkdirs() }
         }
     }
 
     fun getAssetFile(context: Context, packIdentifier: String, fileName: String): File? {
-        val safeId = sanitizeSegment(packIdentifier)
-        val safeName = sanitizeFileName(fileName)
-        if (safeId.isEmpty() || safeName.isEmpty()) return null
-        val packDir = File(getStickersRootDir(context), safeId)
-        val target = File(packDir, safeName)
-        // Guard against path traversal
-        val canonicalPack = packDir.canonicalPath
-        val canonicalTarget = target.canonicalPath
-        if (!canonicalTarget.startsWith(canonicalPack)) return null
-        return target
+        return try {
+            val safeId = sanitizeSegment(packIdentifier)
+            val safeName = sanitizeFileName(fileName)
+            if (safeId.isEmpty() || safeName.isEmpty()) return null
+            val packDir = File(getStickersRootDir(context), safeId)
+            val target = File(packDir, safeName)
+            // Guard against path traversal
+            val canonicalPack = packDir.canonicalPath
+            val canonicalTarget = target.canonicalPath
+            if (!canonicalTarget.startsWith(canonicalPack)) return null
+            target
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun getContentsJsonFile(context: Context): File {
@@ -91,7 +95,7 @@ object StickerStorageManager {
                 put("tray_image_file", pack.trayImageFile)
                 put("image_data_version", pack.imageDataVersion.toString())
                 put("avoid_cache", false)
-                put("animated_sticker_pack", false)
+                put("animated_sticker_pack", pack.isAnimatedPack)
                 put("publisher_email", "")
                 put("publisher_website", "")
                 put("privacy_policy_website", "")
@@ -123,12 +127,16 @@ object StickerStorageManager {
         }
         rootJson.put("sticker_packs", packsArray)
 
-        val targetFile = getContentsJsonFile(context)
-        val tempFile = File(getStickersRootDir(context), "$CONTENTS_JSON_FILE.tmp")
-        tempFile.writeText(rootJson.toString(2), Charsets.UTF_8)
-        if (!tempFile.renameTo(targetFile)) {
-            targetFile.writeText(rootJson.toString(2), Charsets.UTF_8)
-            tempFile.delete()
+        try {
+            val targetFile = getContentsJsonFile(context)
+            val tempFile = File(getStickersRootDir(context), "$CONTENTS_JSON_FILE.tmp")
+            tempFile.writeText(rootJson.toString(2), Charsets.UTF_8)
+            if (!tempFile.renameTo(targetFile)) {
+                targetFile.writeText(rootJson.toString(2), Charsets.UTF_8)
+                tempFile.delete()
+            }
+        } catch (_: Throwable) {
+            // Safely ignore disk write failure during locked Direct Boot state
         }
     }
 
@@ -191,7 +199,7 @@ object StickerStorageManager {
                     )
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             emptyList()
         }
     }

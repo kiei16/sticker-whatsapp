@@ -368,17 +368,34 @@ object StickerImageProcessor {
     }
 
     /**
-     * Automatically generates a 96x96 tray icon file guaranteed to be < 50 KB from the first sticker file.
+     * Automatically generates a static 96x96 tray icon PNG guaranteed to be < 50 KB from the first
+     * sticker file (extracting frame #1 when the pack is an Animated Sticker Pack).
      */
     suspend fun generate96TrayIconFromSticker(
         firstStickerFile: File,
         trayDestinationFile: File,
     ): ProcessedImageResult? = withContext(Dispatchers.IO) {
         if (!firstStickerFile.exists()) return@withContext null
-        val decoded = BitmapFactory.decodeFile(firstStickerFile.absolutePath) ?: return@withContext null
-        trayDestinationFile.parentFile?.mkdirs()
+        val decoded = AnimatedWebpProcessor.extractFirstFrameBitmap(firstStickerFile)
+            ?: BitmapFactory.decodeFile(firstStickerFile.absolutePath)
+            ?: return@withContext null
+        try {
+            generate96TrayIconFromBitmap(decoded, trayDestinationFile)
+        } finally {
+            decoded.recycle()
+        }
+    }
 
-        val exact96 = Bitmap.createScaledBitmap(decoded, TRAY_DIMENSION_PX, TRAY_DIMENSION_PX, true)
+    /**
+     * Generates a static 96x96 PNG tray icon guaranteed to be < 50 KB directly from a Bitmap
+     * (such as the rendered first frame of an animated sticker).
+     */
+    suspend fun generate96TrayIconFromBitmap(
+        sourceBitmap: Bitmap,
+        trayDestinationFile: File,
+    ): ProcessedImageResult = withContext(Dispatchers.IO) {
+        trayDestinationFile.parentFile?.mkdirs()
+        val exact96 = Bitmap.createScaledBitmap(sourceBitmap, TRAY_DIMENSION_PX, TRAY_DIMENSION_PX, true)
         val encodedBytes = compressTrayPngOrQuantizedUnder50Kb(exact96, MAX_TRAY_BYTES)
 
         FileOutputStream(trayDestinationFile).use { fos ->
@@ -386,10 +403,9 @@ object StickerImageProcessor {
             fos.flush()
         }
 
-        if (exact96 !== decoded) {
+        if (exact96 !== sourceBitmap) {
             exact96.recycle()
         }
-        decoded.recycle()
 
         ProcessedImageResult(
             file = trayDestinationFile,

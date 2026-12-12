@@ -13,6 +13,7 @@ data class StickerPackEntity(
     val identifier: String,
     val name: String,
     val publisher: String,
+    val isAnimatedPack: Boolean = false,
     val trayImageFile: String = "",
     val trayImageSizeBytes: Long = 0L,
     val imageDataVersion: Int = 1,

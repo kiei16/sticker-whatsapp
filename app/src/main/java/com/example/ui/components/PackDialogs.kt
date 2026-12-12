@@ -9,14 +9,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GifBox
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -49,12 +56,14 @@ import com.example.provider.WhatsAppTargetApp
 fun CreateOrEditPackDialog(
     initialName: String = "",
     initialPublisher: String = "",
+    initialIsAnimatedPack: Boolean = false,
     isEditMode: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, publisher: String) -> Unit,
+    onConfirm: (name: String, publisher: String, isAnimatedPack: Boolean) -> Unit,
 ) {
     var packName by remember(initialName) { mutableStateOf(initialName) }
     var publisher by remember(initialPublisher) { mutableStateOf(initialPublisher) }
+    var isAnimatedPack by remember(initialIsAnimatedPack) { mutableStateOf(initialIsAnimatedPack) }
     var showValidationError by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -69,6 +78,64 @@ fun CreateOrEditPackDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!isEditMode) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.field_pack_type_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = !isAnimatedPack,
+                                onClick = { isAnimatedPack = false },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (!isAnimatedPack) Icons.Filled.Check else Icons.Filled.Image,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.pack_type_static_option)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pack_type_static_chip"),
+                            )
+                            FilterChip(
+                                selected = isAnimatedPack,
+                                onClick = { isAnimatedPack = true },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isAnimatedPack) Icons.Filled.Check else Icons.Filled.GifBox,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.pack_type_animated_option)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pack_type_animated_chip"),
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                if (isAnimatedPack) {
+                                    R.string.pack_type_animated_hint
+                                } else {
+                                    R.string.pack_type_static_hint
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = packName,
                     onValueChange = {
@@ -118,7 +185,7 @@ fun CreateOrEditPackDialog(
                     if (packName.isBlank() || publisher.isBlank()) {
                         showValidationError = true
                     } else {
-                        onConfirm(packName.trim(), publisher.trim())
+                        onConfirm(packName.trim(), publisher.trim(), isAnimatedPack)
                     }
                 },
                 modifier = Modifier
@@ -285,17 +352,25 @@ fun WhatsAppContractBottomSheet(
                     ContractKeyValueRow("sticker_pack_id", pack.identifier)
                     ContractKeyValueRow("sticker_pack_authority", authority)
                     ContractKeyValueRow("sticker_pack_name", pack.name)
+                    ContractKeyValueRow(
+                        "animated_sticker_pack",
+                        if (pack.isAnimatedPack) "1 (Animated Pack)" else "0 (Static Pack)",
+                    )
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     ContractKeyValueRow("readPermission", "com.whatsapp.sticker.READ")
                     ContractKeyValueRow("Metadata URI", metadataUri.toString())
                     ContractKeyValueRow("Stickers URI", stickersUri.toString())
                     ContractKeyValueRow(
-                        "Tray Icon (96×96)",
+                        "Tray Icon Statis (96×96)",
                         "$trayUri (${StickerImageProcessor.formatFileSize(pack.trayImageSizeBytes)})",
                     )
                     ContractKeyValueRow(
                         "Total WebP (512×512)",
-                        "${sortedStickers.size} / 30 file (<100 KB)",
+                        if (pack.isAnimatedPack) {
+                            "${sortedStickers.size} / 30 file (<500 KB Animated WebP)"
+                        } else {
+                            "${sortedStickers.size} / 30 file (<100 KB Static WebP)"
+                        },
                     )
                 }
             }

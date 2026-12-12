@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +48,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,15 +69,19 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.StickerPackWithStickers
 import com.example.data.metadata.StickerStorageManager
+import com.example.data.processor.AnimatedWebpProcessor
 import com.example.data.repository.StickerRepository
 import com.example.ui.components.CheckerboardBackground
 import com.example.ui.components.CreateOrEditPackDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun HomeScreen(
     packs: List<StickerPackWithStickers>,
     snackbarHostState: SnackbarHostState,
-    onCreatePack: (name: String, publisher: String) -> Unit,
+    onCreatePack: (name: String, publisher: String, isAnimatedPack: Boolean) -> Unit,
     onOpenPack: (packIdentifier: String) -> Unit,
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -82,9 +90,9 @@ fun HomeScreen(
     if (showCreateDialog) {
         CreateOrEditPackDialog(
             onDismiss = { showCreateDialog = false },
-            onConfirm = { name, publisher ->
+            onConfirm = { name, publisher, isAnimated ->
                 showCreateDialog = false
-                onCreatePack(name, publisher)
+                onCreatePack(name, publisher, isAnimated)
             },
         )
     }
@@ -368,7 +376,7 @@ private fun StickerPackCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // 96x96 Tray Icon Preview Tile
+                // Static 96x96 Tray Icon Preview Tile
                 Box(
                     modifier = Modifier
                         .size(64.dp)
@@ -405,12 +413,43 @@ private fun StickerPackCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = pack.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = pack.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (pack.isAnimatedPack) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (pack.isAnimatedPack) {
+                                        R.string.pack_type_animated_badge
+                                    } else {
+                                        R.string.pack_type_static_badge
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (pack.isAnimatedPack) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = stringResource(R.string.by_author, pack.publisher),
                         style = MaterialTheme.typography.bodySmall,
@@ -498,10 +537,10 @@ private fun StickerPackCard(
                                 cellSize = 6.dp,
                             )
                             if (stickerFile != null) {
-                                AsyncImage(
-                                    model = stickerFile,
+                                StickerThumbnailImage(
+                                    stickerFile = stickerFile,
+                                    isAnimatedPack = pack.isAnimatedPack,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(3.dp),
@@ -512,5 +551,44 @@ private fun StickerPackCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun StickerThumbnailImage(
+    stickerFile: File,
+    isAnimatedPack: Boolean,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (isAnimatedPack) {
+        val firstFrameBitmap by produceState<Bitmap?>(initialValue = null, stickerFile.absolutePath) {
+            value = withContext(Dispatchers.IO) {
+                AnimatedWebpProcessor.extractFirstFrameBitmap(stickerFile)
+            }
+        }
+        val bmp = firstFrameBitmap
+        if (bmp != null && !bmp.isRecycled) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = modifier,
+            )
+        } else {
+            AsyncImage(
+                model = stickerFile,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = modifier,
+            )
+        }
+    } else {
+        AsyncImage(
+            model = stickerFile,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = modifier,
+        )
     }
 }

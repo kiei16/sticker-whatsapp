@@ -7,6 +7,9 @@ import com.example.data.local.StickerItemEntity
 import com.example.data.local.StickerPackEntity
 import com.example.data.local.StickerPackWithStickers
 import com.example.data.metadata.StickerStorageManager
+import com.example.data.processor.AnimatedStickerFrame
+import com.example.data.processor.AnimatedWebpProcessor
+import com.example.data.processor.AnimatedWebpStats
 import com.example.data.processor.ProcessedImageResult
 import com.example.data.processor.StickerCanvasRenderer
 import com.example.data.processor.StickerEditSpec
@@ -41,6 +44,7 @@ class StickerRepository(
     suspend fun createPack(
         name: String,
         publisher: String,
+        isAnimatedPack: Boolean = false,
     ): StickerPackEntity = withContext(Dispatchers.IO) {
         val shortUuid = UUID.randomUUID().toString().replace("-", "").take(10)
         val identifier = "pack_$shortUuid"
@@ -53,6 +57,7 @@ class StickerRepository(
             trayImageFile = "",
             trayImageSizeBytes = 0L,
             imageDataVersion = 1,
+            isAnimatedPack = isAnimatedPack,
         )
         stickerDao.insertPack(entity)
         syncContentsJson()
@@ -82,9 +87,7 @@ class StickerRepository(
     }
 
     /**
-     * Renders and encodes a cropped 512x512 WebP (<100 KB) sticker, inserts it into the pack
-     * (enforcing max 30 stickers), and automatically generates/updates the 96x96 (<50 KB)
-     * tray icon whenever this sticker is the first sticker in the pack.
+     * Renders and encodes a cropped 512x512 static WebP (<100 KB) sticker into a Static Pack.
      */
     suspend fun addCroppedStickerToPack(
         packIdentifier: String,
@@ -94,6 +97,12 @@ class StickerRepository(
     ): Result<ProcessedImageResult> = withContext(Dispatchers.IO) {
         val existingPack = stickerDao.getPackWithStickers(packIdentifier)
             ?: return@withContext Result.failure(IllegalArgumentException("Pack not found"))
+
+        if (existingPack.pack.isAnimatedPack) {
+            return@withContext Result.failure(
+                IllegalArgumentException("WhatsApp forbids mixing static stickers into an Animated Pack"),
+            )
+        }
 
         val currentCount = existingPack.stickers.size
         if (currentCount >= MAX_STICKERS_PER_PACK) {
@@ -113,12 +122,7 @@ class StickerRepository(
         }
 
         val nextOrderIndex = stickerDao.getMaxOrderIndex(packIdentifier) + 1
-        val normalizedEmojis = emojis
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .take(3)
-            .ifEmpty { listOf("😀") }
-            .joinToString(",")
+        val normalizedEmojis = normalizeEmojiString(emojis)
 
         val itemEntity = StickerItemEntity(
             packIdentifier = packIdentifier,
@@ -130,7 +134,6 @@ class StickerRepository(
         )
         stickerDao.insertSticker(itemEntity)
 
-        // Refresh tray icon from the first sticker if this is sticker #1 or tray file is missing
         refreshTrayIconFromFirstSticker(packIdentifier)
         syncContentsJson()
 
@@ -139,8 +142,8 @@ class StickerRepository(
 
     /**
      * Merges the edited 512x512 transparent subject Bitmap and all meme/sticker text layers
-     * into one transparent ARGB_8888 Bitmap, encodes to 512x512 .webp (<100 KB), saves to pack,
-     * and updates the 96x96 (<50 KB) tray icon if this is the first sticker.
+     * into one transparent ARGB_8888 Bitmap, encodes to 512x512 .webp (<100 KB), saves to Static Pack,
+     * and updates the 96x96 (<50 KB) static tray icon if this is the first sticker.
      */
     suspend fun saveEditedCompositeStickerToPack(
         packIdentifier: String,
@@ -150,6 +153,12 @@ class StickerRepository(
     ): Result<ProcessedImageResult> = withContext(Dispatchers.IO) {
         val existingPack = stickerDao.getPackWithStickers(packIdentifier)
             ?: return@withContext Result.failure(IllegalArgumentException("Pack not found"))
+
+        if (existingPack.pack.isAnimatedPack) {
+            return@withContext Result.failure(
+                IllegalArgumentException("WhatsApp forbids mixing static stickers into an Animated Pack"),
+            )
+        }
 
         if (existingPack.stickers.size >= MAX_STICKERS_PER_PACK) {
             return@withContext Result.failure(IllegalStateException("Max 30 stickers reached"))
@@ -171,18 +180,8 @@ class StickerRepository(
         }
 
         val nextOrderIndex = stickerDao.getMaxOrderIndex(packIdentifier) + 1
-        val normalizedEmojis = emojis
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .take(3)
-            .ifEmpty { listOf("😀") }
-            .joinToString(",")
-
-        val combinedAccessibilityText = textLayers
-            .map { it.text.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-            .take(125)
+        val normalizedEmojis = normalizeEmojiString(emojis)
+        val combinedAccessibilityText = buildAccessibilityText(textLayers)
 
         val itemEntity = StickerItemEntity(
             packIdentifier = packIdentifier,
@@ -198,6 +197,100 @@ class StickerRepository(
         syncContentsJson()
 
         Result.success(savedSticker)
+    }
+
+    /**
+     * Renders rotation/zoom/pan transformations and outlined meme text layers onto every animation
+     * frame, muxes a looping 512x512 Animated WebP (<500 KB) into an Animated Pack, and generates
+     * a static 96x96 PNG tray icon (<50 KB) from frame #1 when this is the first sticker.
+     */
+    suspend fun saveAnimatedStickerToPack(
+        packIdentifier: String,
+        rawFrames: List<AnimatedStickerFrame>,
+        rotationDegrees: Int = 0,
+        zoomScale: Float = 1f,
+        offsetXFraction: Float = 0f,
+        offsetYFraction: Float = 0f,
+        textLayers: List<StickerTextLayer> = emptyList(),
+        emojis: List<String> = emptyList(),
+    ): Result<AnimatedWebpStats> = withContext(Dispatchers.IO) {
+        val existingPack = stickerDao.getPackWithStickers(packIdentifier)
+            ?: return@withContext Result.failure(IllegalArgumentException("Pack not found"))
+
+        if (!existingPack.pack.isAnimatedPack) {
+            return@withContext Result.failure(
+                IllegalArgumentException("WhatsApp forbids mixing animated stickers into a Static Pack"),
+            )
+        }
+
+        if (existingPack.stickers.size >= MAX_STICKERS_PER_PACK) {
+            return@withContext Result.failure(IllegalStateException("Max 30 stickers reached"))
+        }
+
+        if (rawFrames.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("No animation frames provided"))
+        }
+
+        val packDir = StickerStorageManager.getPackDir(appContext, packIdentifier)
+        val fileToken = UUID.randomUUID().toString().replace("-", "").take(8)
+        val stickerFileName = "anim_sticker_${System.currentTimeMillis()}_$fileToken.webp"
+        val destinationFile = File(packDir, stickerFileName)
+
+        val compositedFrames = AnimatedWebpProcessor.renderCompositedFrames512(
+            rawFrames = rawFrames,
+            rotationDegrees = rotationDegrees,
+            zoomScale = zoomScale,
+            offsetXFraction = offsetXFraction,
+            offsetYFraction = offsetYFraction,
+            textLayers = textLayers,
+        )
+
+        val wasFirstSticker = existingPack.stickers.isEmpty()
+        val animatedStats = try {
+            val stats = AnimatedWebpProcessor.encodeAnimatedWebpUnder500Kb(
+                frames = compositedFrames,
+                destinationFile = destinationFile,
+            )
+
+            // If this is sticker #1 in the pack, immediately write static 96x96 (<50 KB) tray_icon.png
+            // directly from the rendered first frame!
+            if (wasFirstSticker) {
+                val trayFile = File(packDir, StickerStorageManager.TRAY_ICON_FILE_NAME)
+                val trayResult = StickerImageProcessor.generate96TrayIconFromBitmap(
+                    sourceBitmap = compositedFrames.first().bitmap512,
+                    trayDestinationFile = trayFile,
+                )
+                val currentPack = existingPack.pack
+                stickerDao.updatePack(
+                    currentPack.copy(
+                        trayImageFile = StickerStorageManager.TRAY_ICON_FILE_NAME,
+                        trayImageSizeBytes = trayResult.sizeBytes,
+                        imageDataVersion = currentPack.imageDataVersion + 1,
+                    ),
+                )
+            }
+            stats
+        } finally {
+            compositedFrames.forEach { it.bitmap512.recycle() }
+        }
+
+        val nextOrderIndex = stickerDao.getMaxOrderIndex(packIdentifier) + 1
+        val itemEntity = StickerItemEntity(
+            packIdentifier = packIdentifier,
+            fileName = stickerFileName,
+            emojis = normalizeEmojiString(emojis),
+            accessibilityText = buildAccessibilityText(textLayers),
+            sizeBytes = animatedStats.sizeBytes,
+            orderIndex = nextOrderIndex,
+        )
+        stickerDao.insertSticker(itemEntity)
+
+        if (!wasFirstSticker && existingPack.pack.trayImageFile.isBlank()) {
+            refreshTrayIconFromFirstSticker(packIdentifier)
+        }
+        syncContentsJson()
+
+        Result.success(animatedStats)
     }
 
     suspend fun deleteSticker(
@@ -241,4 +334,19 @@ class StickerRepository(
             )
         }
     }
+
+    private fun normalizeEmojiString(emojis: List<String>): String =
+        emojis
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(3)
+            .ifEmpty { listOf("😀") }
+            .joinToString(",")
+
+    private fun buildAccessibilityText(textLayers: List<StickerTextLayer>): String =
+        textLayers
+            .map { it.text.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .take(125)
 }

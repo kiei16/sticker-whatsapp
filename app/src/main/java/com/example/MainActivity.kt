@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.screens.AnimatedStickerEditorScreen
 import com.example.ui.screens.CropEditorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PackDetailScreen
@@ -42,6 +43,7 @@ private sealed interface ActiveScreenKey {
     data class PackDetail(val packId: String) : ActiveScreenKey
     data class CropEditor(val packId: String) : ActiveScreenKey
     data class StickerStudioEditor(val packId: String) : ActiveScreenKey
+    data class AnimatedStickerEditor(val packId: String) : ActiveScreenKey
 }
 
 @Composable
@@ -55,6 +57,8 @@ fun StikerKuApp(
     val selectedPackId by viewModel.selectedPackId.collectAsStateWithLifecycle()
     val cropSession by viewModel.cropSession.collectAsStateWithLifecycle()
     val studioEditorSession by viewModel.studioEditorSession.collectAsStateWithLifecycle()
+    val animatedEditorSession by viewModel.animatedEditorSession.collectAsStateWithLifecycle()
+    val isDecodingAnimatedMedia by viewModel.isDecodingAnimatedMedia.collectAsStateWithLifecycle()
     val isRemovingBackground by viewModel.isRemovingBackground.collectAsStateWithLifecycle()
     val isSavingSticker by viewModel.isSavingSticker.collectAsStateWithLifecycle()
 
@@ -80,6 +84,7 @@ fun StikerKuApp(
     }
 
     val screenKey: ActiveScreenKey = when {
+        animatedEditorSession != null -> ActiveScreenKey.AnimatedStickerEditor(animatedEditorSession!!.packIdentifier)
         studioEditorSession != null -> ActiveScreenKey.StickerStudioEditor(studioEditorSession!!.packIdentifier)
         cropSession != null -> ActiveScreenKey.CropEditor(cropSession!!.packIdentifier)
         selectedPack != null -> ActiveScreenKey.PackDetail(selectedPack.pack.identifier)
@@ -94,6 +99,18 @@ fun StikerKuApp(
         label = "screen_transition",
     ) { activeKey ->
         when (activeKey) {
+            is ActiveScreenKey.AnimatedStickerEditor -> {
+                val activeAnim = animatedEditorSession
+                if (activeAnim != null) {
+                    AnimatedStickerEditorScreen(
+                        frames = activeAnim.frames,
+                        isSavingSticker = isSavingSticker,
+                        snackbarHostState = snackbarHostState,
+                        onCancel = viewModel::cancelAnimatedSession,
+                        onSaveAnimatedSticker = viewModel::saveAnimatedSticker,
+                    )
+                }
+            }
             is ActiveScreenKey.StickerStudioEditor -> {
                 val activeEditor = studioEditorSession
                 if (activeEditor != null) {
@@ -123,6 +140,7 @@ fun StikerKuApp(
                 if (packToDisplay != null) {
                     PackDetailScreen(
                         packWithStickers = packToDisplay,
+                        isDecodingMedia = isDecodingAnimatedMedia,
                         snackbarHostState = snackbarHostState,
                         onNavigateBack = viewModel::closePackDetail,
                         onUpdatePackInfo = { newName, newPublisher ->
@@ -134,8 +152,11 @@ fun StikerKuApp(
                         onPickGalleryUri = { uri ->
                             viewModel.startCropFromGalleryUri(packToDisplay.pack.identifier, uri)
                         },
+                        onPickAnimatedMediaUri = { uri ->
+                            viewModel.startAnimatedEditorFromUri(packToDisplay.pack.identifier, uri)
+                        },
                         onOpenQuickPreset = { emoji, paletteIdx ->
-                            viewModel.startCropFromStudioPreset(
+                            viewModel.startStudioPresetForPack(
                                 packIdentifier = packToDisplay.pack.identifier,
                                 emoji = emoji,
                                 paletteIndex = paletteIdx,
