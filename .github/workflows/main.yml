@@ -9,10 +9,15 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Generate missing debug.keystore
+      - name: Generate and save permanent debug.keystore
         run: |
           if [ ! -f debug.keystore ]; then
             keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@https://github.com"
+            git add -f debug.keystore
+            git commit -m "Save permanent debug.keystore [skip ci]" || true
+            git push || true
           fi
           if [ ! -f app/debug.keystore ]; then
             cp debug.keystore app/debug.keystore
