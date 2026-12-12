@@ -120,6 +120,8 @@ fun AnimatedStickerEditorScreen(
     val textLayers = remember { mutableStateListOf<StickerTextLayer>() }
     var selectedTextLayerId by remember { mutableStateOf<String?>(null) }
     val selectedEmojis = remember { mutableStateListOf("😀") }
+    val defaultMemeText1 = stringResource(R.string.editor_default_meme_text_1)
+    val defaultMemeText2 = stringResource(R.string.editor_default_meme_text_2)
 
     val totalDurationSec = remember(frames) {
         val totalMs = frames.sumOf { it.durationMs }
@@ -404,7 +406,7 @@ fun AnimatedStickerEditorScreen(
                                 textLayers.add(
                                     StickerTextLayer(
                                         id = firstId,
-                                        text = "MANTAP!",
+                                        text = defaultMemeText1,
                                     ),
                                 )
                                 selectedTextLayerId = firstId
@@ -436,7 +438,7 @@ fun AnimatedStickerEditorScreen(
                                 textLayers.add(
                                     StickerTextLayer(
                                         id = newId,
-                                        text = "MANTAP!",
+                                        text = defaultMemeText2,
                                         centerYFraction = yPos,
                                     ),
                                 )

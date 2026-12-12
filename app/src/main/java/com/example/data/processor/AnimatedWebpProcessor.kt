@@ -190,9 +190,14 @@ object AnimatedWebpProcessor {
         context: Context,
         uri: Uri,
     ): List<AnimatedStickerFrame>? {
+        val localCached = VideoTrimmerProcessor.cacheVideoUriToLocalFile(context, uri)
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
+            if (localCached != null) {
+                retriever.setDataSource(localCached.absolutePath)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
             val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val rawDurationMs = durationStr?.toLongOrNull()?.toInt() ?: 2_000
             val cappedDurationMs = rawDurationMs.coerceIn(200, MAX_CLIP_DURATION_MS)

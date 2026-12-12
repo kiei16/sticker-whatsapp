@@ -282,7 +282,7 @@ fun CropEditorScreen(
                             .padding(10.dp),
                     ) {
                         Text(
-                            text = "1:1 • ${(scale * 100).toInt()}%",
+                            text = stringResource(R.string.cropper_zoom_badge, (scale * 100).toInt()),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.inverseOnSurface,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

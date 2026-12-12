@@ -306,7 +306,7 @@ fun WhatsAppContractBottomSheet(
     val trayUri = if (pack.trayImageFile.isNotBlank()) {
         StickerContentProvider.buildStickerAssetUri(pack.identifier, pack.trayImageFile, authority).toString()
     } else {
-        "—"
+        stringResource(R.string.contract_value_empty)
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -348,28 +348,65 @@ fun WhatsAppContractBottomSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ContractKeyValueRow("Intent Action", "com.whatsapp.intent.action.ENABLE_STICKER_PACK")
-                    ContractKeyValueRow("sticker_pack_id", pack.identifier)
-                    ContractKeyValueRow("sticker_pack_authority", authority)
-                    ContractKeyValueRow("sticker_pack_name", pack.name)
                     ContractKeyValueRow(
-                        "animated_sticker_pack",
-                        if (pack.isAnimatedPack) "1 (Animated Pack)" else "0 (Static Pack)",
+                        stringResource(R.string.contract_label_intent_action),
+                        stringResource(R.string.contract_value_intent_action),
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_pack_id),
+                        pack.identifier,
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_pack_authority),
+                        authority,
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_pack_name),
+                        pack.name,
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_animated_flag),
+                        stringResource(
+                            if (pack.isAnimatedPack) {
+                                R.string.contract_value_animated_pack
+                            } else {
+                                R.string.contract_value_static_pack
+                            },
+                        ),
                     )
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    ContractKeyValueRow("readPermission", "com.whatsapp.sticker.READ")
-                    ContractKeyValueRow("Metadata URI", metadataUri.toString())
-                    ContractKeyValueRow("Stickers URI", stickersUri.toString())
                     ContractKeyValueRow(
-                        "Tray Icon Statis (96×96)",
-                        "$trayUri (${StickerImageProcessor.formatFileSize(pack.trayImageSizeBytes)})",
+                        stringResource(R.string.contract_label_read_permission),
+                        stringResource(R.string.contract_value_read_permission),
                     )
                     ContractKeyValueRow(
-                        "Total WebP (512×512)",
+                        stringResource(R.string.contract_label_metadata_uri),
+                        metadataUri.toString(),
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_stickers_uri),
+                        stickersUri.toString(),
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_tray_icon),
+                        stringResource(
+                            R.string.contract_value_tray_with_size,
+                            trayUri,
+                            StickerImageProcessor.formatFileSize(pack.trayImageSizeBytes),
+                        ),
+                    )
+                    ContractKeyValueRow(
+                        stringResource(R.string.contract_label_total_webp),
                         if (pack.isAnimatedPack) {
-                            "${sortedStickers.size} / 30 file (<500 KB Animated WebP)"
+                            stringResource(
+                                R.string.contract_value_total_animated_webp,
+                                sortedStickers.size,
+                            )
                         } else {
-                            "${sortedStickers.size} / 30 file (<100 KB Static WebP)"
+                            stringResource(
+                                R.string.contract_value_total_static_webp,
+                                sortedStickers.size,
+                            )
                         },
                     )
                 }

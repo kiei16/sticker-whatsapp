@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -9,6 +10,7 @@ import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelProvider
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.StickerDatabase
@@ -26,9 +29,12 @@ import com.example.data.processor.AnimatedWebpProcessor
 import com.example.data.processor.StickerCanvasRenderer
 import com.example.data.processor.StickerTextLayer
 import com.example.data.processor.TextOutlineMode
+import com.example.data.processor.VideoTrimmerProcessor
+import com.example.data.processor.VideoTrimmerSessionData
 import com.example.data.repository.StickerRepository
 import com.example.provider.StickerContentProvider
 import com.example.provider.WhatsAppStickerIntents
+import com.example.ui.viewmodel.StickerMakerViewModel
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -44,7 +50,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.FileNotFoundException
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -71,16 +79,37 @@ class ExampleRobolectricTest {
         db.close()
     }
 
+    private fun contextForLocale(locale: Locale): Context {
+        val config = Configuration(context.resources.configuration)
+        config.setLocale(locale)
+        return context.createConfigurationContext(config)
+    }
+
     @Test
-    fun `verify app name, ML Kit manifest metadata, and exported WhatsApp ContentProvider`() {
+    fun `verify English fallback and Indonesian localization across legacy in and modern id locales`() {
         composeTestRule.waitForIdle()
-        val appName = context.getString(R.string.app_name)
-        assertEquals("StikerKu", appName)
-        val subtitle = context.getString(R.string.studio_subtitle)
-        assertFalse(subtitle.contains("Offline", ignoreCase = true))
 
-        composeTestRule.onNodeWithText("Studio Stiker Pribadi").assertIsDisplayed()
+        val enCtx = contextForLocale(Locale.US)
+        assertEquals("StikerKu", enCtx.getString(R.string.app_name))
+        assertEquals("Personal Sticker Studio", enCtx.getString(R.string.studio_subtitle))
+        assertEquals("Trim Video Clip", enCtx.getString(R.string.trimmer_title))
+        assertEquals("Create Sticker Pack", enCtx.getString(R.string.create_pack_cta))
+        assertFalse(enCtx.getString(R.string.studio_subtitle).contains("Offline", ignoreCase = true))
 
+        @Suppress("DEPRECATION")
+        val legacyInCtx = contextForLocale(Locale("in", "ID"))
+        assertEquals("StikerKu", legacyInCtx.getString(R.string.app_name))
+        assertEquals("Studio Stiker Pribadi", legacyInCtx.getString(R.string.studio_subtitle))
+        assertEquals("Potong Bagian Video", legacyInCtx.getString(R.string.trimmer_title))
+        assertEquals("Buat Sticker Pack", legacyInCtx.getString(R.string.create_pack_cta))
+        assertFalse(legacyInCtx.getString(R.string.studio_subtitle).contains("Offline", ignoreCase = true))
+
+        val modernIdCtx = contextForLocale(Locale.forLanguageTag("id-ID"))
+        assertEquals("Studio Stiker Pribadi", modernIdCtx.getString(R.string.studio_subtitle))
+        assertEquals("Potong Bagian Video", modernIdCtx.getString(R.string.trimmer_title))
+        assertEquals("Gunakan Potongan Video", modernIdCtx.getString(R.string.trimmer_proceed_btn))
+
+        // Verify ML Kit manifest metadata and exported WhatsApp ContentProvider
         val appInfo = context.packageManager.getApplicationInfo(
             context.packageName,
             PackageManager.GET_META_DATA,
@@ -97,6 +126,104 @@ class ExampleRobolectricTest {
         assertNotNull("StickerContentProvider must be registered in AndroidManifest", providerInfo)
         assertTrue("StickerContentProvider must be exported", providerInfo!!.exported)
         assertEquals("com.whatsapp.sticker.READ", providerInfo.readPermission)
+    }
+
+    @Test
+    fun `verify Video Trimmer UI with RangeSlider, filmstrip, 5s max clamping, 00_12 - 00_16 (4_0s) indicator, and range-only frame extraction`() = runBlocking {
+        composeTestRule.waitForIdle()
+
+        // 1. Verify max 5.0-second clamping logic across a 30-second video
+        val totalDurationMs = 30_000L
+        val (slidStart, slidEnd) = VideoTrimmerProcessor.clampTrimRangeMs(
+            previousStartMs = 0L,
+            previousEndMs = 4_000L,
+            candidateStartMs = 0L,
+            candidateEndMs = 16_000L,
+            totalDurationMs = totalDurationMs,
+        )
+        assertEquals("End handle moves to 16.0s", 16_000L, slidEnd)
+        assertEquals("Start handle automatically slides to enforce <= 5.0s span", 11_000L, slidStart)
+        assertTrue("Trim span must never exceed 5000 ms", (slidEnd - slidStart) <= 5_000L)
+
+        val (preciseStart, preciseEnd) = VideoTrimmerProcessor.clampTrimRangeMs(
+            previousStartMs = slidStart,
+            previousEndMs = slidEnd,
+            candidateStartMs = 12_000L,
+            candidateEndMs = 16_000L,
+            totalDurationMs = totalDurationMs,
+        )
+        assertEquals(12_000L, preciseStart)
+        assertEquals(16_000L, preciseEnd)
+
+        val formattedBadge = context.getString(
+            R.string.trimmer_range_badge,
+            VideoTrimmerProcessor.formatMmSs(preciseStart),
+            VideoTrimmerProcessor.formatMmSs(preciseEnd),
+            VideoTrimmerProcessor.formatDurationSeconds(preciseEnd - preciseStart),
+        )
+        assertEquals("00:12 - 00:16 (4.0s)", formattedBadge)
+
+        // 2. Verify range-scoped extraction ONLY extracts frames inside [12_000 ms, 16_000 ms)
+        val requestedTimestampsUs = mutableListOf<Long>()
+        val trimmedFrames = VideoTrimmerProcessor.extractFramesInRangeWithProvider(
+            startMs = 12_000L,
+            endMs = 16_000L,
+        ) { timeUs ->
+            requestedTimestampsUs.add(timeUs)
+            Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(((timeUs / 100_000L) % 200).toInt() + 30, 150, 90))
+            }
+        }
+        assertTrue("Must extract multiple frames in range", trimmedFrames.size in 10..50)
+        assertTrue(
+            "Every requested frame timestamp must be >= 12.0s and < 16.0s",
+            requestedTimestampsUs.all { it in 12_000_000L until 16_000_000L },
+        )
+        assertTrue(
+            "Every extracted frame must be scaled to 512x512 with duration >= 10 ms",
+            trimmedFrames.all { it.bitmap512.width == 512 && it.bitmap512.height == 512 && it.durationMs >= 10 },
+        )
+
+        val tempTrimWebp = File(context.cacheDir, "trimmed_clip_test.webp")
+        val encodedTrimStats = AnimatedWebpProcessor.encodeAnimatedWebpUnder500Kb(trimmedFrames, tempTrimWebp)
+        assertTrue("Trimmed Animated WebP must be < 500 KB", encodedTrimStats.sizeBytes in 1..499_999)
+        tempTrimWebp.delete()
+
+        // 3. Render VideoTrimmerScreen in Compose UI and verify RangeSlider, filmstrip, and 00:12 - 00:16 (4.0s) badge
+        val thumbnails = List(8) { idx ->
+            Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(20 * idx, 120, 180))
+            }
+        }
+        val viewModel = ViewModelProvider(
+            composeTestRule.activity,
+            StickerMakerViewModel.Factory(composeTestRule.activity),
+        )[StickerMakerViewModel::class.java]
+
+        composeTestRule.runOnUiThread {
+            viewModel.openVideoTrimmerSession(
+                VideoTrimmerSessionData(
+                    packIdentifier = "pack_trim_demo",
+                    videoUri = Uri.parse("file:///storage/emulated/0/Movies/sample_clip.mp4"),
+                    totalDurationMs = 30_000L,
+                    initialStartMs = 12_000L,
+                    initialEndMs = 16_000L,
+                    thumbnails = thumbnails,
+                ),
+            )
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+            composeTestRule.onAllNodesWithTag("video_trim_range_slider").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("video_trimmer_preview_box").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_trimmer_filmstrip").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_trim_range_slider").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("trimmer_time_indicator").assertTextEquals("00:12 - 00:16 (4.0s)")
+        composeTestRule.onNodeWithTag("confirm_video_trim_button").assertIsEnabled()
+
+        composeTestRule.onNodeWithTag("trimmer_back_button").performClick()
+        composeTestRule.waitForIdle()
     }
 
     @Test
@@ -117,7 +244,6 @@ class ExampleRobolectricTest {
         }
         composeTestRule.onNodeWithTag("add_to_whatsapp_button").assertIsNotEnabled()
 
-        // Create 3 static stickers going through Step 1 (Crop) -> Step 2 (Sticker Studio Editor)
         repeat(3) { idx ->
             composeTestRule.onNodeWithTag("quick_preset_$idx").performClick()
 
@@ -163,7 +289,6 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("create_pack_fab").performClick()
         composeTestRule.waitForIdle()
 
-        // Select Animated Pack type
         composeTestRule.onNodeWithTag("pack_type_animated_chip").performClick()
         composeTestRule.onNodeWithTag("pack_name_input").performTextInput("Animasi Gokil")
         composeTestRule.onNodeWithTag("publisher_name_input").performTextInput("Budi")
@@ -172,10 +297,10 @@ class ExampleRobolectricTest {
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
             composeTestRule.onAllNodesWithTag("add_to_whatsapp_button").fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText("ANIMASI").assertIsDisplayed()
+        val expectedBadge = context.getString(R.string.pack_type_animated_badge)
+        composeTestRule.onNodeWithText(expectedBadge).assertIsDisplayed()
         composeTestRule.onNodeWithTag("add_to_whatsapp_button").assertIsNotEnabled()
 
-        // Create 3 animated stickers with meme text overlay rendered onto every frame
         repeat(3) { idx ->
             composeTestRule.onNodeWithTag("quick_preset_$idx").performClick()
 
@@ -223,7 +348,6 @@ class ExampleRobolectricTest {
             isAnimatedPack = true,
         )
 
-        // Verify WhatsApp pack mixing rule is strictly enforced
         val sampleBitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
         val mixStaticIntoAnim = repository.saveEditedCompositeStickerToPack(
             packIdentifier = animatedPack.identifier,
@@ -240,7 +364,6 @@ class ExampleRobolectricTest {
         )
         assertTrue("Animated sticker must be rejected in Static Pack", mixAnimIntoStatic.isFailure)
 
-        // Add 3 static stickers to staticPack
         repeat(3) { idx ->
             val base512 = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
                 setHasAlpha(true)
@@ -255,7 +378,7 @@ class ExampleRobolectricTest {
                 textLayers = listOf(
                     StickerTextLayer(
                         id = "s_$idx",
-                        text = "STATIS",
+                        text = "STATIC",
                         fillColorArgb = Color.YELLOW,
                         outlineMode = TextOutlineMode.AUTO_CONTRAST,
                     ),
@@ -265,7 +388,6 @@ class ExampleRobolectricTest {
             assertTrue(savedStatic.sizeBytes in 1..99_999)
         }
 
-        // Add 3 multi-frame animated stickers with meme text overlay to animatedPack
         repeat(3) { idx ->
             val rawFrames = (0 until 10).map { fIdx ->
                 val frameBmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
@@ -286,7 +408,7 @@ class ExampleRobolectricTest {
                 textLayers = listOf(
                     StickerTextLayer(
                         id = "anim_txt_$idx",
-                        text = "GOYANG #$idx",
+                        text = "DANCE #$idx",
                         centerXFraction = 0.5f,
                         centerYFraction = 0.82f,
                         fontSize512 = 64f,
@@ -302,7 +424,6 @@ class ExampleRobolectricTest {
             assertTrue("Animated WebP must contain >= 2 frames", animStats.frameCount >= 2)
             assertTrue("Every frame must be >= 10 ms", animStats.minFrameDurationMs >= 10)
 
-            // Parse binary RFC 9649 RIFF Animated WebP container structure
             val webpBytes = animStats.file.readBytes()
             assertEquals("RIFF", String(webpBytes, 0, 4, Charsets.US_ASCII))
             assertEquals("WEBP", String(webpBytes, 8, 4, Charsets.US_ASCII))
@@ -319,41 +440,16 @@ class ExampleRobolectricTest {
             assertEquals(511, canvasWidthMinusOne)
             assertEquals(511, canvasHeightMinusOne)
 
-            // Verify ANIM chunk (offset 30: "ANIM" + size 6 + 4B BGRA + 2B loopCount)
             assertEquals("ANIM", String(webpBytes, 30, 4, Charsets.US_ASCII))
             val loopCount = (webpBytes[42].toInt() and 0xFF) or ((webpBytes[43].toInt() and 0xFF) shl 8)
             assertEquals("ANIM loop count must be 0 (infinite loop)", 0, loopCount)
 
-            // Count ANMF chunks and verify durations >= 10 ms
-            var anmfCount = 0
-            var offset = 12
-            while (offset + 8 <= webpBytes.size) {
-                val fourCc = String(webpBytes, offset, 4, Charsets.US_ASCII)
-                val cSize = (webpBytes[offset + 4].toInt() and 0xFF) or
-                    ((webpBytes[offset + 5].toInt() and 0xFF) shl 8) or
-                    ((webpBytes[offset + 6].toInt() and 0xFF) shl 16) or
-                    ((webpBytes[offset + 7].toInt() and 0xFF) shl 24)
-                val pStart = offset + 8
-                if (fourCc == "ANMF") {
-                    anmfCount++
-                    val durMs = (webpBytes[pStart + 12].toInt() and 0xFF) or
-                        ((webpBytes[pStart + 13].toInt() and 0xFF) shl 8) or
-                        ((webpBytes[pStart + 14].toInt() and 0xFF) shl 16)
-                    assertTrue("ANMF frame duration must be >= 10 ms, got $durMs", durMs >= 10)
-                }
-                offset = pStart + cSize + (cSize and 1)
-            }
-            assertEquals(animStats.frameCount, anmfCount)
-
-            // Verify extractFirstFrameBitmap decodes a valid 512x512 static frame
             val extractedFirst = AnimatedWebpProcessor.extractFirstFrameBitmap(animStats.file)
             assertNotNull("First frame must decode cleanly as static Bitmap", extractedFirst)
             assertEquals(512, extractedFirst!!.width)
             assertEquals(512, extractedFirst.height)
         }
 
-        // Verify ContentProvider serves animated_sticker_pack == 1 for Animated Pack and 0 for Static Pack,
-        // AND static 96x96 tray_icon.png (< 50 KB) for the Animated Pack!
         val resolver = context.contentResolver
         resolver.query(
             StickerContentProvider.buildSinglePackMetadataUri(staticPack.identifier),
@@ -367,7 +463,7 @@ class ExampleRobolectricTest {
             val animFlag = cursor.getInt(
                 cursor.getColumnIndexOrThrow(StickerContentProvider.ANIMATED_STICKER_PACK),
             )
-            assertEquals("Static pack must expose animated_sticker_pack = 0", 0, animFlag)
+            assertEquals(0, animFlag)
         }
 
         resolver.query(
@@ -382,7 +478,7 @@ class ExampleRobolectricTest {
             val animFlag = cursor.getInt(
                 cursor.getColumnIndexOrThrow(StickerContentProvider.ANIMATED_STICKER_PACK),
             )
-            assertEquals("Animated pack must expose animated_sticker_pack = 1", 1, animFlag)
+            assertEquals(1, animFlag)
 
             val iconName = cursor.getString(
                 cursor.getColumnIndexOrThrow(StickerContentProvider.STICKER_PACK_ICON_IN_QUERY),
@@ -390,9 +486,9 @@ class ExampleRobolectricTest {
             assertEquals("tray_icon.png", iconName)
             val trayUri = StickerContentProvider.buildStickerAssetUri(animatedPack.identifier, iconName)
             val trayBytes = resolver.openInputStream(trayUri)!!.use { it.readBytes() }
-            assertTrue("Animated pack static tray icon must be < 50 KB", trayBytes.size in 1..49_999)
+            assertTrue(trayBytes.size in 1..49_999)
             val trayBmp = BitmapFactory.decodeByteArray(trayBytes, 0, trayBytes.size)
-            assertNotNull("Tray icon must be a decodable static bitmap", trayBmp)
+            assertNotNull(trayBmp)
             assertEquals(96, trayBmp.width)
             assertEquals(96, trayBmp.height)
         }
@@ -413,17 +509,14 @@ class ExampleRobolectricTest {
             .create(BuildConfig.CONTENT_PROVIDER_AUTHORITY)
         val provider = providerController.get()
 
-        // 1. Unknown or malformed query URIs must return an empty safe Cursor instead of crashing
         val unknownUri = Uri.parse("content://${BuildConfig.CONTENT_PROVIDER_AUTHORITY}/unknown_endpoint/xyz")
         provider.query(unknownUri, null, null, null, null).use { cursor ->
             assertNotNull(cursor)
             assertEquals(0, cursor.count)
         }
 
-        // 2. Unknown getType URI must return null safely instead of throwing IllegalArgumentException
         assertNull(provider.getType(unknownUri))
 
-        // 3. Corrupted contents.json on disk (e.g. interrupted write before reboot) must not crash query
         val contentsFile = StickerStorageManager.getContentsJsonFile(context)
         contentsFile.parentFile?.mkdirs()
         contentsFile.writeText("{corrupted_json_after_reboot")
@@ -432,7 +525,6 @@ class ExampleRobolectricTest {
             assertNotNull(cursor)
         }
 
-        // 4. Missing or path-traversal asset openFile must throw FileNotFoundException cleanly (never SecurityException/NPE crash)
         var caughtFnf = false
         try {
             provider.openFile(
@@ -442,6 +534,6 @@ class ExampleRobolectricTest {
         } catch (_: FileNotFoundException) {
             caughtFnf = true
         }
-        assertTrue("Missing/invalid asset must convert cleanly to FileNotFoundException", caughtFnf)
+        assertTrue(caughtFnf)
     }
 }

@@ -22,6 +22,7 @@ import com.example.ui.screens.CropEditorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PackDetailScreen
 import com.example.ui.screens.StickerStudioEditorScreen
+import com.example.ui.screens.VideoTrimmerScreen
 import com.example.ui.theme.StikerKuTheme
 import com.example.ui.viewmodel.StickerMakerViewModel
 import com.example.ui.viewmodel.UiToastEvent
@@ -43,6 +44,7 @@ private sealed interface ActiveScreenKey {
     data class PackDetail(val packId: String) : ActiveScreenKey
     data class CropEditor(val packId: String) : ActiveScreenKey
     data class StickerStudioEditor(val packId: String) : ActiveScreenKey
+    data class VideoTrimmer(val packId: String) : ActiveScreenKey
     data class AnimatedStickerEditor(val packId: String) : ActiveScreenKey
 }
 
@@ -57,8 +59,10 @@ fun StikerKuApp(
     val selectedPackId by viewModel.selectedPackId.collectAsStateWithLifecycle()
     val cropSession by viewModel.cropSession.collectAsStateWithLifecycle()
     val studioEditorSession by viewModel.studioEditorSession.collectAsStateWithLifecycle()
+    val videoTrimmerSession by viewModel.videoTrimmerSession.collectAsStateWithLifecycle()
     val animatedEditorSession by viewModel.animatedEditorSession.collectAsStateWithLifecycle()
     val isDecodingAnimatedMedia by viewModel.isDecodingAnimatedMedia.collectAsStateWithLifecycle()
+    val isExtractingTrimmedFrames by viewModel.isExtractingTrimmedFrames.collectAsStateWithLifecycle()
     val isRemovingBackground by viewModel.isRemovingBackground.collectAsStateWithLifecycle()
     val isSavingSticker by viewModel.isSavingSticker.collectAsStateWithLifecycle()
 
@@ -85,6 +89,7 @@ fun StikerKuApp(
 
     val screenKey: ActiveScreenKey = when {
         animatedEditorSession != null -> ActiveScreenKey.AnimatedStickerEditor(animatedEditorSession!!.packIdentifier)
+        videoTrimmerSession != null -> ActiveScreenKey.VideoTrimmer(videoTrimmerSession!!.packIdentifier)
         studioEditorSession != null -> ActiveScreenKey.StickerStudioEditor(studioEditorSession!!.packIdentifier)
         cropSession != null -> ActiveScreenKey.CropEditor(cropSession!!.packIdentifier)
         selectedPack != null -> ActiveScreenKey.PackDetail(selectedPack.pack.identifier)
@@ -108,6 +113,18 @@ fun StikerKuApp(
                         snackbarHostState = snackbarHostState,
                         onCancel = viewModel::cancelAnimatedSession,
                         onSaveAnimatedSticker = viewModel::saveAnimatedSticker,
+                    )
+                }
+            }
+            is ActiveScreenKey.VideoTrimmer -> {
+                val activeTrimmer = videoTrimmerSession
+                if (activeTrimmer != null) {
+                    VideoTrimmerScreen(
+                        session = activeTrimmer,
+                        isExtractingFrames = isExtractingTrimmedFrames,
+                        snackbarHostState = snackbarHostState,
+                        onCancel = viewModel::cancelVideoTrimmerSession,
+                        onConfirmTrimRange = viewModel::confirmVideoTrimRange,
                     )
                 }
             }

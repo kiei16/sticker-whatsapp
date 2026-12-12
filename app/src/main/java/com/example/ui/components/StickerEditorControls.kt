@@ -293,7 +293,9 @@ fun MemeTextToolPanel(
                             onClick = { onSelectTextLayer(layer.id) },
                             label = {
                                 Text(
-                                    text = layer.text.ifBlank { "Teks #${idx + 1}" },
+                                    text = layer.text.ifBlank {
+                                        stringResource(R.string.editor_text_layer_fallback, idx + 1)
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -478,7 +480,7 @@ fun EmojiTagToolPanel(
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = "${selectedEmojis.size}/3",
+                    text = stringResource(R.string.editor_emoji_count_ratio, selectedEmojis.size, 3),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )

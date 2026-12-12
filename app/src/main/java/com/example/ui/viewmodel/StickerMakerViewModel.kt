@@ -17,6 +17,8 @@ import com.example.data.processor.SegmentationOutcome
 import com.example.data.processor.StickerEditSpec
 import com.example.data.processor.StickerImageProcessor
 import com.example.data.processor.StickerTextLayer
+import com.example.data.processor.VideoTrimmerProcessor
+import com.example.data.processor.VideoTrimmerSessionData
 import com.example.data.repository.StickerRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,6 +45,7 @@ data class StudioEditorSessionState(
 data class AnimatedEditorSessionState(
     val packIdentifier: String,
     val frames: List<AnimatedStickerFrame>,
+    val fromVideoTrimmer: Boolean = false,
 )
 
 sealed interface UiToastEvent {
@@ -73,11 +76,17 @@ class StickerMakerViewModel(
     private val _studioEditorSession = MutableStateFlow<StudioEditorSessionState?>(null)
     val studioEditorSession: StateFlow<StudioEditorSessionState?> = _studioEditorSession.asStateFlow()
 
+    private val _videoTrimmerSession = MutableStateFlow<VideoTrimmerSessionData?>(null)
+    val videoTrimmerSession: StateFlow<VideoTrimmerSessionData?> = _videoTrimmerSession.asStateFlow()
+
     private val _animatedEditorSession = MutableStateFlow<AnimatedEditorSessionState?>(null)
     val animatedEditorSession: StateFlow<AnimatedEditorSessionState?> = _animatedEditorSession.asStateFlow()
 
     private val _isDecodingAnimatedMedia = MutableStateFlow(false)
     val isDecodingAnimatedMedia: StateFlow<Boolean> = _isDecodingAnimatedMedia.asStateFlow()
+
+    private val _isExtractingTrimmedFrames = MutableStateFlow(false)
+    val isExtractingTrimmedFrames: StateFlow<Boolean> = _isExtractingTrimmedFrames.asStateFlow()
 
     private val _isRemovingBackground = MutableStateFlow(false)
     val isRemovingBackground: StateFlow<Boolean> = _isRemovingBackground.asStateFlow()
@@ -181,6 +190,7 @@ class StickerMakerViewModel(
             if (decoded == null) {
                 _events.emit(UiToastEvent.ResourceMessage(R.string.msg_image_load_error))
             } else {
+                _videoTrimmerSession.value = null
                 _animatedEditorSession.value = null
                 _studioEditorSession.value = null
                 _cropSession.value = CropSessionState(
@@ -191,6 +201,10 @@ class StickerMakerViewModel(
         }
     }
 
+    /**
+     * Routes video (.mp4) files to VideoTrimmerScreen first so the user can trim a clip <= 5.0 seconds,
+     * while routing .gif files directly to AnimatedStickerEditorScreen.
+     */
     fun startAnimatedEditorFromUri(
         packIdentifier: String,
         uri: Uri,
@@ -205,6 +219,29 @@ class StickerMakerViewModel(
 
             _isDecodingAnimatedMedia.value = true
             try {
+                val isVideo = runCatching {
+                    VideoTrimmerProcessor.isVideoUri(appContext, uri)
+                }.getOrDefault(false)
+
+                if (isVideo) {
+                    val trimmerSession = runCatching {
+                        VideoTrimmerProcessor.inspectVideoForTrimmer(
+                            context = appContext,
+                            packIdentifier = packIdentifier,
+                            uri = uri,
+                        )
+                    }.getOrNull()
+
+                    if (trimmerSession != null) {
+                        _cropSession.value = null
+                        _studioEditorSession.value = null
+                        _animatedEditorSession.value = null
+                        _videoTrimmerSession.value = trimmerSession
+                        return@launch
+                    }
+                }
+
+                // GIF (or non-seekable animated stream fallback)
                 val extractedFrames = runCatching {
                     AnimatedWebpProcessor.extractFramesFromUri(appContext, uri)
                 }.getOrNull()
@@ -214,13 +251,61 @@ class StickerMakerViewModel(
                 } else {
                     _cropSession.value = null
                     _studioEditorSession.value = null
+                    _videoTrimmerSession.value = null
                     _animatedEditorSession.value = AnimatedEditorSessionState(
                         packIdentifier = packIdentifier,
                         frames = extractedFrames,
+                        fromVideoTrimmer = false,
                     )
                 }
             } finally {
                 _isDecodingAnimatedMedia.value = false
+            }
+        }
+    }
+
+    fun openVideoTrimmerSession(sessionData: VideoTrimmerSessionData) {
+        _cropSession.value = null
+        _studioEditorSession.value = null
+        _animatedEditorSession.value = null
+        _videoTrimmerSession.value = sessionData
+    }
+
+    fun cancelVideoTrimmerSession() {
+        _animatedEditorSession.value = null
+        _videoTrimmerSession.value = null
+    }
+
+    fun confirmVideoTrimRange(
+        startMs: Long,
+        endMs: Long,
+    ) {
+        val trimmer = _videoTrimmerSession.value ?: return
+        if (_isExtractingTrimmedFrames.value) return
+
+        viewModelScope.launch {
+            _isExtractingTrimmedFrames.value = true
+            try {
+                val extractedFrames = runCatching {
+                    VideoTrimmerProcessor.extractTrimmedVideoFrames(
+                        context = appContext,
+                        uri = trimmer.videoUri,
+                        startMs = startMs,
+                        endMs = endMs,
+                    )
+                }.getOrNull()
+
+                if (extractedFrames.isNullOrEmpty()) {
+                    _events.emit(UiToastEvent.ResourceMessage(R.string.msg_anim_media_load_error))
+                } else {
+                    _animatedEditorSession.value = AnimatedEditorSessionState(
+                        packIdentifier = trimmer.packIdentifier,
+                        frames = extractedFrames,
+                        fromVideoTrimmer = true,
+                    )
+                }
+            } finally {
+                _isExtractingTrimmedFrames.value = false
             }
         }
     }
@@ -248,15 +333,18 @@ class StickerMakerViewModel(
                 }
                 _cropSession.value = null
                 _studioEditorSession.value = null
+                _videoTrimmerSession.value = null
                 _animatedEditorSession.value = AnimatedEditorSessionState(
                     packIdentifier = packIdentifier,
                     frames = frames,
+                    fromVideoTrimmer = false,
                 )
             }
         } else {
             runCatching {
                 StickerImageProcessor.createStudioPresetBitmap(emoji, paletteIndex)
             }.onSuccess { presetBitmap ->
+                _videoTrimmerSession.value = null
                 _animatedEditorSession.value = null
                 _studioEditorSession.value = null
                 _cropSession.value = CropSessionState(
@@ -273,7 +361,11 @@ class StickerMakerViewModel(
     }
 
     fun cancelAnimatedSession() {
+        val current = _animatedEditorSession.value
         _animatedEditorSession.value = null
+        if (current?.fromVideoTrimmer != true) {
+            _videoTrimmerSession.value = null
+        }
     }
 
     fun proceedFromCropToStudioEditor(cropSpec: StickerEditSpec) {
@@ -397,6 +489,7 @@ class StickerMakerViewModel(
                 }
                 result.onSuccess { stats ->
                     _animatedEditorSession.value = null
+                    _videoTrimmerSession.value = null
                     _events.emit(
                         UiToastEvent.ResourceMessage(
                             resId = R.string.msg_anim_sticker_saved,

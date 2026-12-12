@@ -150,6 +150,14 @@ fun PackDetailScreen(
         }
     }
 
+    val animatedPhotoVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            onPickAnimatedMediaUri(uri)
+        }
+    }
+
     val animatedOpenDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -169,11 +177,17 @@ fun PackDetailScreen(
     val launchMediaPickerForPack: () -> Unit = {
         if (isAnimatedPack) {
             try {
-                animatedOpenDocumentLauncher.launch(
-                    arrayOf("image/gif", "video/mp4", "video/*"),
+                animatedPhotoVideoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                 )
             } catch (_: ActivityNotFoundException) {
-                runCatching { fallbackAnimatedGetContentLauncher.launch("*/*") }
+                try {
+                    animatedOpenDocumentLauncher.launch(
+                        arrayOf("image/gif", "video/mp4", "video/*"),
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    runCatching { fallbackAnimatedGetContentLauncher.launch("*/*") }
+                }
             }
         } else {
             try {
@@ -824,7 +838,7 @@ private fun StickerGridTile(
                         .padding(6.dp),
                 ) {
                     Text(
-                        text = "#1 TRAY",
+                        text = stringResource(R.string.tile_tray_badge),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -839,7 +853,7 @@ private fun StickerGridTile(
                         .padding(6.dp),
                 ) {
                     Text(
-                        text = "LOOP",
+                        text = stringResource(R.string.tile_loop_badge),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
