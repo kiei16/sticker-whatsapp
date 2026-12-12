@@ -1,0 +1,6 @@
+{
+  "name": "StikerKu",
+  "description": "Aplikasi pembuat stiker WhatsApp pribadi dengan pemotong persegi, konversi WebP otomatis, dan integrasi langsung WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
